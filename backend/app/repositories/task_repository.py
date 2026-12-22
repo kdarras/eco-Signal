@@ -18,6 +18,7 @@ from app.repositories.query_helpers import (
     FilterSpec,
     apply_filters,
     apply_ordering,
+    batched_in_clause,
 )
 
 # Module-level aliases for multi-join on User (assigner and assignee).
@@ -714,13 +715,15 @@ class TaskRepository(BaseRepository[Task, Any, Any]):
         if not annotation_ids:
             return {}
 
-        annotation_tasks = session.exec(
-            select(Task).where(
-                Task.type == AssignmentTaskType.ANNOTATION.value,
-                Task.annotation_id.in_(annotation_ids),
-                Task.assignee_id == user_id,
-            )
-        ).all()
+        annotation_tasks = []
+        for batch in batched_in_clause(annotation_ids):
+            annotation_tasks.extend(session.exec(
+                select(Task).where(
+                    Task.type == AssignmentTaskType.ANNOTATION.value,
+                    Task.annotation_id.in_(batch),
+                    Task.assignee_id == user_id,
+                )
+            ).all())
         return {task.annotation_id: task for task in annotation_tasks}
 
 

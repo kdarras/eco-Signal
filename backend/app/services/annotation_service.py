@@ -13,6 +13,7 @@ from app.repositories import annotation_repository
 from app.repositories.annotation_repository import ResamplingAnnotationImpact
 from app.repositories.media_repository import media_repository
 from app.repositories.permission_repository import permission_repository
+from app.repositories.query_helpers import batched_in_clause
 from app.repositories.review_repository import review_repository
 from app.repositories.task_repository import task_repository
 from app.schemas.annotation import (
@@ -355,7 +356,7 @@ def _get_annotation_reviews_batch(
     from app.models.taxon import Taxon
     from app.models.user import User as UserModel
 
-    stmt = (
+    base_stmt = (
         select(
             AnnotationReview,
             Media.media_type.label("media_type"),
@@ -371,9 +372,10 @@ def _get_annotation_reviews_batch(
             AnnotationReview.annotation_review_status_id == AnnotationReviewStatus.annotation_review_status_id,
         )
         .outerjoin(Taxon, AnnotationReview.taxon_id == Taxon.taxon_id)
-        .where(AnnotationReview.annotation_id.in_(annotation_ids))
     )
-    rows = session.exec(stmt).all()
+    rows = []
+    for batch in batched_in_clause(annotation_ids):
+        rows.extend(session.exec(base_stmt.where(AnnotationReview.annotation_id.in_(batch))).all())
 
     broad_ids: set[int] | None = None
     own_ids: set[int] | None = None
@@ -385,9 +387,11 @@ def _get_annotation_reviews_batch(
             session, current_user.user_id, resource_type="review", action="read_own", project_id=project_id
         ))
         media_ids = {row[0].annotation_id for row in rows}
-        annotation_media = dict(session.exec(
-            select(Annotation.annotation_id, Annotation.media_id).where(Annotation.annotation_id.in_(media_ids))
-        ).all())
+        annotation_media = {}
+        for batch in batched_in_clause(media_ids):
+            annotation_media.update(dict(session.exec(
+                select(Annotation.annotation_id, Annotation.media_id).where(Annotation.annotation_id.in_(batch))
+            ).all()))
         media_collections = authorization_service.media_collection_map(
             session, set(annotation_media.values()), project_id
         )

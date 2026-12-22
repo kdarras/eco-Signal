@@ -10,6 +10,7 @@ from app.models.media import MediaCollection
 from app.models.project import ProjectCollection
 from app.models.user import User
 from app.repositories import permission_repository
+from app.repositories.query_helpers import batched_in_clause
 from app.schemas.capability import (
     AnnotationCapabilities,
     CollectionCapabilities,
@@ -344,18 +345,20 @@ def media_collection_map(
     """Load project-local collection links for a page of media records."""
     if not media_ids or project_id is None:
         return {}
-    rows = session.exec(
-        select(MediaCollection.media_id, MediaCollection.collection_id)
-        .join(
-            ProjectCollection,
-            ProjectCollection.collection_id == MediaCollection.collection_id,
-        )
-        .where(
-            MediaCollection.media_id.in_(media_ids),
-            ProjectCollection.project_id == project_id,
-        )
-        .distinct()
-    ).all()
+    rows = []
+    for batch in batched_in_clause(media_ids):
+        rows.extend(session.exec(
+            select(MediaCollection.media_id, MediaCollection.collection_id)
+            .join(
+                ProjectCollection,
+                ProjectCollection.collection_id == MediaCollection.collection_id,
+            )
+            .where(
+                MediaCollection.media_id.in_(batch),
+                ProjectCollection.project_id == project_id,
+            )
+            .distinct()
+        ).all())
     result: dict[int, set[int]] = {}
     for media_id, collection_id in rows:
         result.setdefault(media_id, set()).add(collection_id)
