@@ -1155,6 +1155,30 @@ def test_export_annotations_viewport_filter(
     assert "outside" not in content
 
 
+def test_export_annotations_batched_in_clauses(
+    client: TestClient, superuser_token_headers: dict[str, str], db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.repositories.query_helpers.IN_QUERY_BATCH_SIZE", 2)
+    media, _col, project = create_test_media(db)
+    annotations = [
+        Annotation(media_id=media.media_id, creator_id=1, min_x=i, max_x=i + 1, min_y=0, max_y=1)
+        for i in range(5)
+    ]
+    db.add_all(annotations)
+    db.commit()
+    expected = sorted(a.annotation_id for a in annotations)
+
+    response = client.get(
+        f"{settings.API_V1_STR}/annotations/exports",
+        headers=superuser_token_headers,
+        params={"project_id": project.project_id, "media_id": media.media_id},
+    )
+
+    assert response.status_code == 200
+    rows = read_csv_dict_rows(response.text)
+    assert [int(row["annotation_id"]) for row in rows] == expected
+
+
 def test_list_annotations_viewport_time_filter(
     client: TestClient, superuser_token_headers: dict[str, str], db: Session
 ) -> None:

@@ -16,6 +16,7 @@ from app.repositories.query_helpers import (
     apply_filters,
     apply_ordering,
     apply_pagination,
+    batched_in_clause,
 )
 
 # Declarative filter specs – covers all standard (EQ / LIKE / RANGE) filters.
@@ -415,6 +416,19 @@ class AnnotationRepository(BaseRepository[Annotation, Any, Any]):
             .order_by(order_case)
         )
 
+    def _fetch_detail_rows(self, session: Session, annotation_ids: list[int]) -> list:
+        """Load detail rows in IN-clause batches, preserving candidate order."""
+        if not annotation_ids:
+            return []
+        order_positions = {annotation_id: idx for idx, annotation_id in enumerate(annotation_ids)}
+        results = []
+        for batch in batched_in_clause(annotation_ids):
+            detail_stmt = self._build_list_detail_query(batch)
+            if detail_stmt is not None:
+                results.extend(session.exec(detail_stmt).all())
+        results.sort(key=lambda row: order_positions[row[0].annotation_id])
+        return results
+
     def list_annotations(
         self,
         session: Session,
@@ -473,8 +487,7 @@ class AnnotationRepository(BaseRepository[Annotation, Any, Any]):
             )
         page_stmt = apply_pagination(page_stmt, page, page_size)
         annotation_ids = list(session.exec(page_stmt).all())
-        detail_stmt = self._build_list_detail_query(annotation_ids)
-        results = session.exec(detail_stmt).all() if detail_stmt is not None else []
+        results = self._fetch_detail_rows(session, annotation_ids)
 
         rows = [self._format_list_row(row) for row in results]
         return rows, total_count if include_total else len(rows)

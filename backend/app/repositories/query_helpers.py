@@ -1,4 +1,5 @@
 """Declarative list filters, ordering, and pagination helpers for repositories."""
+from collections.abc import Iterable, Iterator
 from enum import StrEnum
 from typing import Any
 
@@ -106,3 +107,19 @@ def apply_pagination(stmt: Any, page: int, page_size: int | None) -> Any:
     if page_size is None:
         return stmt
     return stmt.offset((page - 1) * page_size).limit(page_size)
+
+
+IN_QUERY_BATCH_SIZE = 1000
+
+
+def batched_in_clause(items: Iterable[int], size: int | None = None) -> Iterator[list[int]]:
+    """Yield *items* in consecutive lists of at most *size* entries for IN clauses.
+
+    Large result sets (e.g. CSV exports) must not build a single IN clause with
+    thousands of bind parameters; they are fetched in batches instead.
+    """
+    if size is None:
+        size = IN_QUERY_BATCH_SIZE
+    seq = list(items)
+    for start in range(0, len(seq), size):
+        yield seq[start:start + size]
